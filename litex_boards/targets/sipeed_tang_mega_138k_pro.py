@@ -164,8 +164,14 @@ class _CRG(LiteXModule):
                 pcie_pll.vco_freq_range = (800e6, 800e6)
             pcie_pll.register_clkin(clk50, 50e6)
             pcie_pll.create_clkout(self.cd_crg_pcie, pcie_clk_freq, with_reset=False)
-            pcie_pll.add_generated_clock_constraints(platform)
             pcie_clk = self.cd_crg_pcie.clk
+            # Name it pcie_clk: the PHY's pcie domain (used by add_pcie's false paths) is a copy.
+            pcie_config = pcie_pll.compute_config()
+            platform.add_generated_clock_constraint(pcie_clk, clk50,
+                multiply_by = pcie_config["fdiv"]*pcie_config["mdiv"],
+                divide_by   = pcie_config["idiv"]*pcie_config["odiv0"],
+                name        = "pcie_clk",
+                pin         = "pcie_pll/CLKOUT0")
             sys_clk = self.cd_sys.clk
             if not with_ddr3:
                 pll.add_generated_clock_constraints(platform)
