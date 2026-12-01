@@ -287,6 +287,10 @@ class BaseSoC(SoCCore):
             self.ddrphy.settings.rtt_nom = "disabled"
             self.comb += self.crg.stop.eq(self.ddrphy.init.stop)
             self.comb += self.crg.reset.eq(self.ddrphy.init.reset)
+            # GW5DDRPHYInit asserts and releases reset while the DDR clock is
+            # stopped, with eight init cycles on each side before it restarts.
+            # Keep the stop/CEN and all ordinary DDR data paths timed.
+            platform.toolchain.add_false_path_through(self.ddrphy.init.reset)
             self.add_sdram("sdram",
                 phy           = self.ddrphy,
                 module        = H5TQ4G63EFR(sys_clk_freq, ddr3_rate),
