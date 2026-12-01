@@ -41,6 +41,7 @@ class _CRG(LiteXModule):
         with_ddr3      = False, ddr3_rate="1:2",
         with_video_pll = False,
         with_pcie      = False,
+        pcie_clk_freq  = 125e6,
         ):
         self.rst    = Signal()
         self.cd_sys = ClockDomain()
@@ -155,7 +156,23 @@ class _CRG(LiteXModule):
                 o_CLKOUT   = self.cd_hdmi.clk
             )
         if with_pcie:
-            pll.create_clkout(self.cd_crg_pcie, 125e6, with_reset=False)
+            # Keep the vendor UPAR handshake logic near the fixed SERDES macro.
+            platform.toolchain.options["serdesRetiming"] = 1
+            self.pcie_pll = pcie_pll = GW5APLL(devicename=platform.devicename, device=platform.device, name="pcie_pll")
+            if pcie_clk_freq == 100e6:
+                # Match Gowin's 100 MHz PCIe example: VCO=800 MHz, ODIV=8.
+                pcie_pll.vco_freq_range = (800e6, 800e6)
+            pcie_pll.register_clkin(clk50, 50e6)
+            pcie_pll.create_clkout(self.cd_crg_pcie, pcie_clk_freq, with_reset=False)
+            pcie_pll.add_generated_clock_constraints(platform)
+            pcie_clk = self.cd_crg_pcie.clk
+            sys_clk = self.cd_sys.clk
+            if not with_ddr3:
+                pll.add_generated_clock_constraints(platform)
+            platform.add_false_path_constraints(sys_clk, pcie_clk)
+            # Only the reset-request toggle crosses to the POR synchronizer.
+            platform.toolchain.add_false_path_through(rst_toggle,
+                from_clock=sys_clk, to_clock=clk50)
 
         if with_ddr3:
             # Preserve the PLL/CLKDIV relationship for timing analysis.
@@ -194,6 +211,8 @@ class BaseSoC(SoCCore):
         sdram_model         = "sipeed",
         sdram_rate          = "1:2",
         with_pcie           = False,
+        pcie_csr            = None,
+        pcie_clk_freq       = 125e6,
         with_led_chaser     = True,
         with_rgb_led        = False,
         with_fan_pwm        = True,
@@ -240,6 +259,7 @@ class BaseSoC(SoCCore):
             ddr3_rate      = ddr3_rate,
             with_video_pll = with_video_terminal or with_hdmi_out_terminal or with_hdmi_out_colorbars,
             with_pcie      = with_pcie,
+            pcie_clk_freq  = pcie_clk_freq,
         )
         # SoCCore ----------------------------------------------------------------------------------
         if with_ae350_uart2 and kwargs.get("uart_name", "serial") == "serial":
@@ -408,6 +428,10 @@ class BaseSoC(SoCCore):
             )
 
         # PCIe -------------------------------------------------------------------------------------
+        if pcie_csr is not None:
+            import os
+            platform.toolchain.additional_tcl_commands.append(
+                "set_csr {" + os.path.abspath(pcie_csr) + "}")
         if with_pcie:
             self.pcie_phy = GW5APCIEPHY(platform, platform.request("pcie"), nlanes=4, cd="sys")
             self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=256)
@@ -452,6 +476,8 @@ def main():
     parser.add_target_argument("--eth-dynamic-ip", action="store_true",     help="Enable dynamic Ethernet IP assignment.")
     parser.add_target_argument("--remote-ip",      default="192.168.1.100", help="Remote IP address of TFTP server.")
     parser.add_target_argument("--eth-ip", "--local-ip", dest="eth_ip", default="192.168.1.50", help="Ethernet/Etherbone IP address.")
+    parser.add_target_argument("--pcie-clk-freq", default=125e6, type=float, help="PCIe TLP clock frequency; must match the generated IP.")
+    parser.add_target_argument("--pcie-csr", default=None, help="Gowin SERDES configuration file matching the PCIe IP (.csr).")
     parser.add_target_argument("--with-pcie",      action="store_true",     help="Enable PCIe support.")
     parser.add_target_argument("--with-rgb-led",   action="store_true",     help="Enable WS2812 RGB Led.")
     parser.add_target_argument("--without-fan",    action="store_true",     help="Disable Fan PWM.")
@@ -481,6 +507,8 @@ def main():
         with_sdram          = args.with_sdram,
         sdram_model         = args.sdram_model,
         with_pcie           = args.with_pcie,
+        pcie_csr            = args.pcie_csr,
+        pcie_clk_freq       = args.pcie_clk_freq,
         with_rgb_led        = args.with_rgb_led,
         with_fan_pwm        = not args.without_fan,
         with_led_chaser     = not args.without_leds,
