@@ -137,9 +137,11 @@ class _CRG(LiteXModule):
                 ),
                 AsyncResetSynchronizer(self.cd_sys, ~pll.locked | self.reset),
             ]
-            # Init clock domain
-            self.comb += self.cd_init.clk.eq(clk50)
-            self.comb += self.cd_init.rst.eq(pll.reset)
+            # Keep init running while DHCE/CLKDIV are stopped or reset.
+            # Launch stop on a fast-clock falling edge, leaving a full fast
+            # cycle for DHCE's CEN setup. Keep the 50 MHz sequence duration.
+            init_phase = 180*50e6/(ddr3_nphases*sys_clk_freq)
+            pll.create_clkout(self.cd_init, 50e6, phase=init_phase)
 
         if with_video_pll:
             self.cd_hdmi   = ClockDomain()
@@ -161,9 +163,16 @@ class _CRG(LiteXModule):
             ddr_clk = pll.clkouts[0].clk
             platform.add_generated_clock_constraint(ddr_clk, clk50,
                 multiply_by = config["fdiv"]*config["mdiv"],
-                divide_by   = config["idiv"]*config["odiv0"])
+                divide_by   = config["idiv"]*config["odiv0"],
+                pin         = "PLL/CLKOUT0")
             platform.add_generated_clock_constraint(self.cd_sys.clk, ddr_clk,
                 divide_by = ddr3_nphases)
+            init_index = next(n for n, cd in pll.clkout_cds.items() if cd is self.cd_init)
+            platform.add_generated_clock_constraint(self.cd_init.clk, clk50,
+                multiply_by = config["fdiv"]*config["mdiv"],
+                divide_by   = config["idiv"]*config[f"odiv{init_index}"],
+                pin         = f"PLL/CLKOUT{init_index}",
+                phase       = pll.clkouts[init_index].phase)
 
 # BaseSoC ------------------------------------------------------------------------------------------
 
