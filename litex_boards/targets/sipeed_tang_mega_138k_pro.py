@@ -217,6 +217,7 @@ class BaseSoC(SoCCore):
         sdram_model         = "sipeed",
         sdram_rate          = "1:2",
         with_pcie           = False,
+        with_pcie_epc       = False,
         pcie_csr            = None,
         pcie_clk_freq       = 125e6,
         pcie_phy_path       = None,
@@ -266,7 +267,7 @@ class BaseSoC(SoCCore):
             with_ddr3      = with_ddr3,
             ddr3_rate      = ddr3_rate,
             with_video_pll = with_video_terminal or with_hdmi_out_terminal or with_hdmi_out_colorbars,
-            with_pcie      = with_pcie,
+            with_pcie      = with_pcie or with_pcie_epc,
             pcie_clk_freq  = pcie_clk_freq,
         )
         # SoCCore ----------------------------------------------------------------------------------
@@ -436,11 +437,13 @@ class BaseSoC(SoCCore):
             )
 
         # PCIe -------------------------------------------------------------------------------------
+        if with_pcie and with_pcie_epc:
+            raise ValueError("Select either --with-pcie or --with-pcie-epc.")
         if pcie_csr is not None:
             import os
             platform.toolchain.additional_tcl_commands.append(
                 "set_csr {" + os.path.abspath(pcie_csr) + "}")
-        if with_pcie:
+        if with_pcie or with_pcie_epc:
             pcie_phy_kwargs = {}
             if pcie_phy_path is not None:
                 pcie_phy_kwargs.update(ip_path=pcie_phy_path, with_config=pcie_csr is None)
@@ -451,6 +454,18 @@ class BaseSoC(SoCCore):
                     cdc_pipelined=True, rx_timing_buffers=True)
             self.pcie_phy = GW5APCIEPHY(platform, platform.request("pcie"), nlanes=4, cd="sys",
                 **pcie_phy_kwargs)
+        if with_pcie_epc:
+            from litepcie.frontend.epc import LitePCIeEPC
+            self.pcie_epc = LitePCIeEPC(self.pcie_phy)
+            self.bus.add_master(name="pcie_epc", master=self.pcie_epc.bus)
+            # Window of the CPU on the memory of the host, in the IO region.
+            self.bus.add_slave(name="pcie_outbound", slave=self.pcie_epc.outbound_bus, region=SoCRegion(
+                origin = self.mem_map.get("pcie_outbound", 0xe900_0000),
+                size   = self.pcie_epc.outbound_size,
+                cached = False))
+            if self.irq.enabled:
+                self.irq.add("pcie_epc", use_loc_if_exists=True)
+        if with_pcie:
             self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=256, dma_table_buffered=True)
 
         # AE350 JTAG -------------------------------------------------------------------------------
@@ -495,6 +510,7 @@ def main():
     parser.add_target_argument("--eth-ip", "--local-ip", dest="eth_ip", default="192.168.1.50", help="Ethernet/Etherbone IP address.")
     parser.add_target_argument("--pcie-clk-freq", default=125e6, type=float, help="PCIe TLP clock frequency; must match the generated IP.")
     parser.add_target_argument("--pcie-csr", default=None, help="Gowin SERDES configuration file matching the PCIe IP (.csr).")
+    parser.add_target_argument("--with-pcie-epc", action="store_true",      help="Enable firmware-controlled PCIe endpoint BAR0.")
     parser.add_target_argument("--with-pcie",      action="store_true",     help="Enable PCIe support.")
     parser.add_target_argument("--pcie-phy-path", default=None, help="Directory of a generated Gowin PCIe PHY IP.")
     parser.add_target_argument("--pcie-cdc-pipelined", action="store_true", help="Enable banked CDC writes, TX/RX timing buffers and Q0-side PLL placement.")
@@ -526,6 +542,7 @@ def main():
         with_sdram          = args.with_sdram,
         sdram_model         = args.sdram_model,
         with_pcie           = args.with_pcie,
+        with_pcie_epc       = args.with_pcie_epc,
         pcie_csr            = args.pcie_csr,
         pcie_clk_freq       = args.pcie_clk_freq,
         pcie_phy_path       = args.pcie_phy_path,
