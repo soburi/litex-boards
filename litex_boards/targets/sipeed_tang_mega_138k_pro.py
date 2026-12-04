@@ -219,6 +219,8 @@ class BaseSoC(SoCCore):
         with_pcie           = False,
         pcie_csr            = None,
         pcie_clk_freq       = 125e6,
+        pcie_phy_path       = None,
+        pcie_cdc_pipelined  = False,
         with_led_chaser     = True,
         with_rgb_led        = False,
         with_fan_pwm        = True,
@@ -439,7 +441,16 @@ class BaseSoC(SoCCore):
             platform.toolchain.additional_tcl_commands.append(
                 "set_csr {" + os.path.abspath(pcie_csr) + "}")
         if with_pcie:
-            self.pcie_phy = GW5APCIEPHY(platform, platform.request("pcie"), nlanes=4, cd="sys")
+            pcie_phy_kwargs = {}
+            if pcie_phy_path is not None:
+                pcie_phy_kwargs.update(ip_path=pcie_phy_path, with_config=pcie_csr is None)
+            if pcie_cdc_pipelined:
+                # Q0's hard PCIe block is on the top edge; keep its TLP PLL nearby.
+                platform.add_platform_command('INS_LOC "pcie_pll" PLL_L[0]')
+                pcie_phy_kwargs.update(cdc_with_bram=False, cdc_depth=4,
+                    cdc_pipelined=True, rx_timing_buffers=True)
+            self.pcie_phy = GW5APCIEPHY(platform, platform.request("pcie"), nlanes=4, cd="sys",
+                **pcie_phy_kwargs)
             self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=256)
 
         # AE350 JTAG -------------------------------------------------------------------------------
@@ -485,6 +496,8 @@ def main():
     parser.add_target_argument("--pcie-clk-freq", default=125e6, type=float, help="PCIe TLP clock frequency; must match the generated IP.")
     parser.add_target_argument("--pcie-csr", default=None, help="Gowin SERDES configuration file matching the PCIe IP (.csr).")
     parser.add_target_argument("--with-pcie",      action="store_true",     help="Enable PCIe support.")
+    parser.add_target_argument("--pcie-phy-path", default=None, help="Directory of a generated Gowin PCIe PHY IP.")
+    parser.add_target_argument("--pcie-cdc-pipelined", action="store_true", help="Enable banked CDC writes, TX/RX timing buffers and Q0-side PLL placement.")
     parser.add_target_argument("--with-rgb-led",   action="store_true",     help="Enable WS2812 RGB Led.")
     parser.add_target_argument("--without-fan",    action="store_true",     help="Disable Fan PWM.")
     parser.add_target_argument("--without-leds",   action="store_true",     help="Disable LED Chaser.")
@@ -515,6 +528,8 @@ def main():
         with_pcie           = args.with_pcie,
         pcie_csr            = args.pcie_csr,
         pcie_clk_freq       = args.pcie_clk_freq,
+        pcie_phy_path       = args.pcie_phy_path,
+        pcie_cdc_pipelined  = args.pcie_cdc_pipelined,
         with_rgb_led        = args.with_rgb_led,
         with_fan_pwm        = not args.without_fan,
         with_led_chaser     = not args.without_leds,
