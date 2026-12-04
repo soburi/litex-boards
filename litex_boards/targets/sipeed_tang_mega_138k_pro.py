@@ -451,7 +451,7 @@ class BaseSoC(SoCCore):
                     cdc_pipelined=True, rx_timing_buffers=True)
             self.pcie_phy = GW5APCIEPHY(platform, platform.request("pcie"), nlanes=4, cd="sys",
                 **pcie_phy_kwargs)
-            self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=256)
+            self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=256, dma_table_buffered=True)
 
         # AE350 JTAG -------------------------------------------------------------------------------
         if with_ae350_jtag:
