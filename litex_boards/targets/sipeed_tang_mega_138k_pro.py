@@ -222,6 +222,7 @@ class BaseSoC(SoCCore):
         pcie_clk_freq       = 125e6,
         pcie_phy_path       = None,
         pcie_cdc_pipelined  = False,
+        pcie_soft           = False,
         with_led_chaser     = True,
         with_rgb_led        = False,
         with_fan_pwm        = True,
@@ -443,7 +444,25 @@ class BaseSoC(SoCCore):
             import os
             platform.toolchain.additional_tcl_commands.append(
                 "set_csr {" + os.path.abspath(pcie_csr) + "}")
-        if with_pcie or with_pcie_epc:
+        if (with_pcie or with_pcie_epc) and pcie_soft:
+            # LitePCIe soft PHY: Gen1 x1 on the GTR12 Q0 lane 0, "pcie_link" on the PCIe PLL clock.
+            from litepcie.phy.soft import SoftPCIEPHY
+            from litepcie.phy.soft.serdes.gtr12_gw5a import GW5APCIeSerDes
+            pcie_pads = platform.request("pcie")
+            # Upper CSR location: the CSR map of the other cores is the one of the hard IP designs.
+            self.csr.add("pcie_serdes", n=16, use_loc_if_exists=True)
+            self.pcie_serdes = GW5APCIeSerDes(platform, pcie_pads,
+                link_cd   = self.crg.cd_crg_pcie,
+                link_freq = pcie_clk_freq)
+            self.pcie_phy = SoftPCIEPHY(platform, pcie_pads, serdes=self.pcie_serdes,
+                data_width = 64,
+                link_freq  = pcie_clk_freq,
+                vendor_id  = 0x22c2, # IDs of the hard IP configuration (host drivers/tests).
+                device_id  = 0x1100)
+            self.pcie_phy.add_timing_constraints(self.crg.cd_sys.clk)
+            self.pcie_phy.add_debug(enable_reset=1) # LTSSM enabled at start-up.
+            self.pcie_phy.add_ltssm_tracer()
+        elif with_pcie or with_pcie_epc:
             pcie_phy_kwargs = {}
             if pcie_phy_path is not None:
                 pcie_phy_kwargs.update(ip_path=pcie_phy_path, with_config=pcie_csr is None)
@@ -466,7 +485,8 @@ class BaseSoC(SoCCore):
             if self.irq.enabled:
                 self.irq.add("pcie_epc", use_loc_if_exists=True)
         if with_pcie:
-            self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=256, dma_table_buffered=True)
+            self.add_pcie(phy=self.pcie_phy, ndmas=1, data_width=64 if pcie_soft else 256,
+                dma_table_buffered=True)
 
         # AE350 JTAG -------------------------------------------------------------------------------
         if with_ae350_jtag:
@@ -514,6 +534,7 @@ def main():
     parser.add_target_argument("--with-pcie",      action="store_true",     help="Enable PCIe support.")
     parser.add_target_argument("--pcie-phy-path", default=None, help="Directory of a generated Gowin PCIe PHY IP.")
     parser.add_target_argument("--pcie-cdc-pipelined", action="store_true", help="Enable banked CDC writes, TX/RX timing buffers and Q0-side PLL placement.")
+    parser.add_target_argument("--pcie-soft", action="store_true", help="Use the LitePCIe soft PHY (Gen1 x1 on the GTR12) instead of the hard PCIe IP.")
     parser.add_target_argument("--with-rgb-led",   action="store_true",     help="Enable WS2812 RGB Led.")
     parser.add_target_argument("--without-fan",    action="store_true",     help="Disable Fan PWM.")
     parser.add_target_argument("--without-leds",   action="store_true",     help="Disable LED Chaser.")
@@ -547,6 +568,7 @@ def main():
         pcie_clk_freq       = args.pcie_clk_freq,
         pcie_phy_path       = args.pcie_phy_path,
         pcie_cdc_pipelined  = args.pcie_cdc_pipelined,
+        pcie_soft           = args.pcie_soft,
         with_rgb_led        = args.with_rgb_led,
         with_fan_pwm        = not args.without_fan,
         with_led_chaser     = not args.without_leds,
