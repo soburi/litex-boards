@@ -458,7 +458,10 @@ class BaseSoC(SoCCore):
                 data_width = 64,
                 link_freq  = pcie_clk_freq,
                 vendor_id  = 0x22c2, # IDs of the hard IP configuration (host drivers/tests).
-                device_id  = 0x1100)
+                device_id  = 0x1100,
+                # EPC: header, INTx, capabilities and MSI-X (8 vectors) set by the firmware.
+                programmable_config = with_pcie_epc,
+                msix_vectors        = 8 if with_pcie_epc else 0)
             self.pcie_phy.add_timing_constraints(self.crg.cd_sys.clk)
             self.pcie_phy.add_debug(enable_reset=1) # LTSSM enabled at start-up.
             self.pcie_phy.add_ltssm_tracer()
